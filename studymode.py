@@ -115,6 +115,10 @@ def show_question_categories():
     }
     
     # Count questions by keywords (AWS AI/ML focused)
+    if not questions:
+        st.warning("No questions available for category analysis.")
+        return
+    
     for question in questions:
         question_text = question['question'].lower()
         if 'sagemaker' in question_text or 'machine learning' in question_text or 'ml model' in question_text:

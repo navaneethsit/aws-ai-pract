@@ -1,5 +1,4 @@
 import streamlit as st
-import json
 import random
 import requests
 from questions import questions
@@ -12,10 +11,95 @@ from studymode import (
 )
 
 # ---------- Setup OpenRouter ----------
-API_KEY = st.secrets["api_key"]
+try:
+    API_KEY = st.secrets["api_key"]
+except KeyError:
+    st.error("⚠️ API key not found in secrets. Please configure 'api_key' in your Streamlit secrets.")
+    st.stop()
 BASE_URL = "https://openrouter.ai/api/v1/chat/completions"
 
-def ask_openrouter(prompt, model="mistralai/mixtral-8x7b-instruct"):
+def filter_questions_by_category(questions, category):
+    """Filter questions by category based on keywords"""
+    if category == "All":
+        return questions
+    
+    filtered_questions = []
+    for question in questions:
+        question_text = question['question'].lower()
+        options_text = ' '.join(question.get('options', [])).lower()
+        full_text = f"{question_text} {options_text}"
+        
+        if category == "SageMaker" and ('sagemaker' in full_text or 'machine learning' in full_text or 'ml model' in full_text):
+            filtered_questions.append(question)
+        elif category == "Bedrock" and ('bedrock' in full_text or 'foundation model' in full_text or 'llm' in full_text):
+            filtered_questions.append(question)
+        elif category == "AI Services" and any(service in full_text for service in ['rekognition', 'comprehend', 'transcribe', 'polly', 'lex', 'textract']):
+            filtered_questions.append(question)
+        elif category == "Model Training" and any(keyword in full_text for keyword in ['training', 'train', 'epoch', 'hyperparameter', 'model training']):
+            filtered_questions.append(question)
+        elif category == "Inference" and any(keyword in full_text for keyword in ['inference', 'deploy', 'endpoint', 'prediction']):
+            filtered_questions.append(question)
+        elif category == "Data Processing" and any(keyword in full_text for keyword in ['data', 'dataset', 'preprocessing', 'augmentation']):
+            filtered_questions.append(question)
+        elif category == "Security" and any(keyword in full_text for keyword in ['security', 'iam', 'encryption', 'compliance']):
+            filtered_questions.append(question)
+        elif category == "Cost Optimization" and any(keyword in full_text for keyword in ['cost', 'pricing', 'optimization', 'budget']):
+            filtered_questions.append(question)
+        elif category == "Best Practices" and any(keyword in full_text for keyword in ['bias', 'explainability', 'transparency', 'governance']):
+            filtered_questions.append(question)
+        elif category == "Machine Learning" and ('machine learning' in full_text or 'ml' in full_text or 'algorithm' in full_text):
+            filtered_questions.append(question)
+    
+    return filtered_questions
+
+def start_exam_mode(questions, num_questions, category="All", time_limit_minutes=None):
+    """Start exam mode with specified parameters"""
+    filtered_questions = filter_questions_by_category(questions, category)
+    
+    if len(filtered_questions) < num_questions:
+        return False, f"Not enough questions in '{category}' category. Available: {len(filtered_questions)}, Requested: {num_questions}"
+    
+    # Randomly select questions for the exam
+    exam_questions = random.sample(filtered_questions, num_questions)
+    
+    # Reset session state for exam
+    st.session_state.exam_mode = True
+    st.session_state.exam_questions = exam_questions
+    st.session_state.exam_current_index = 0
+    st.session_state.exam_total_questions = num_questions
+    st.session_state.selected_category = category
+    st.session_state.current_q = exam_questions[0]
+    st.session_state.exam_time_limit = time_limit_minutes * 60 if time_limit_minutes else None
+    
+    # Reset progress for new exam
+    st.session_state.score = 0
+    st.session_state.question_history = []
+    st.session_state.answered = False
+    st.session_state.selected_answer = None
+    st.session_state.selected_answers = []
+    st.session_state.start_time = time.time()
+    
+    return True, f"Exam started with {num_questions} questions from '{category}' category"
+
+def exit_exam_mode():
+    """Exit exam mode and return to practice mode"""
+    st.session_state.exam_mode = False
+    st.session_state.exam_questions = []
+    st.session_state.exam_current_index = 0
+    st.session_state.exam_total_questions = 0
+    st.session_state.exam_time_limit = None
+    
+    # Get a new random question for practice mode
+    if questions:
+        st.session_state.current_q = random.choice(questions)
+    st.session_state.answered = False
+    st.session_state.selected_answer = None
+    st.session_state.selected_answers = []
+
+def ask_openrouter(prompt, model=None):
+    if model is None:
+        model = AI_CONFIG["default_model"]
+    
     headers = {
         "Authorization": f"Bearer {API_KEY}",
         "HTTP-Referer": "http://localhost",
@@ -25,15 +109,15 @@ def ask_openrouter(prompt, model="mistralai/mixtral-8x7b-instruct"):
     data = {
         "model": model,
         "messages": [
-            {"role": "system", "content": "You are an AWS AI Practitioner expert and trainer. Provide clear, concise explanations about AWS AI/ML services and concepts."},
+            {"role": "system", "content": AI_CONFIG["system_prompt"]},
             {"role": "user", "content": prompt}
         ],
-        "max_tokens": 500,
-        "temperature": 0.7
+        "max_tokens": AI_CONFIG["max_tokens"],
+        "temperature": AI_CONFIG["temperature"]
     }
     
     try:
-        response = requests.post(BASE_URL, headers=headers, json=data, timeout=30)
+        response = requests.post(BASE_URL, headers=headers, json=data, timeout=AI_CONFIG["timeout"])
         response.raise_for_status()
         return response.json()["choices"][0]["message"]["content"]
     except requests.exceptions.RequestException as e:
@@ -205,6 +289,9 @@ if (window.parent && window.parent.postMessage) {
 
 # ---------- Initialize Session State ----------
 if "current_q" not in st.session_state:
+    if not questions:
+        st.error("⚠️ No questions available. Please check the questions.py file.")
+        st.stop()
     st.session_state.current_q = random.choice(questions)
 if "score" not in st.session_state:
     st.session_state.score = 0
@@ -222,9 +309,24 @@ if "question_history" not in st.session_state:
     st.session_state.question_history = []
 if "start_time" not in st.session_state:
     st.session_state.start_time = time.time()
+if "exam_mode" not in st.session_state:
+    st.session_state.exam_mode = False
+if "exam_questions" not in st.session_state:
+    st.session_state.exam_questions = []
+if "exam_current_index" not in st.session_state:
+    st.session_state.exam_current_index = 0
+if "exam_total_questions" not in st.session_state:
+    st.session_state.exam_total_questions = 0
+if "selected_category" not in st.session_state:
+    st.session_state.selected_category = "All"
+if "exam_time_limit" not in st.session_state:
+    st.session_state.exam_time_limit = None
  
 # Current question
-q = st.session_state.current_q
+if st.session_state.exam_mode and st.session_state.exam_questions:
+    q = st.session_state.exam_questions[st.session_state.exam_current_index]
+else:
+    q = st.session_state.current_q
 
 # ---------- Header ----------
 st.markdown("""
@@ -242,9 +344,25 @@ with tab1:
     st.subheader("📝 Practice Exam - Test Your Knowledge")
     
     # Question Display
+    if st.session_state.exam_mode:
+        question_number = st.session_state.exam_current_index + 1
+        total_questions = st.session_state.exam_total_questions
+        progress_text = f"Question {question_number} of {total_questions}"
+        
+        # Show exam timer if time limit is set
+        if st.session_state.exam_time_limit:
+            elapsed = time.time() - st.session_state.start_time
+            remaining = max(0, st.session_state.exam_time_limit - elapsed)
+            minutes, seconds = divmod(int(remaining), 60)
+            timer_color = "red" if remaining < 300 else "green"  # Red if less than 5 minutes
+            progress_text += f" | ⏱️ Time Remaining: <span style='color: {timer_color}'>{minutes:02d}:{seconds:02d}</span>"
+    else:
+        question_number = len(st.session_state.question_history) + 1
+        progress_text = f"Question {question_number} (Practice Mode)"
+    
     st.markdown(f"""
     <div class="question-card">
-        <h3>Question {st.session_state.attempted + 1}</h3>
+        <h3>{progress_text}</h3>
         <p style="font-size: 1.1rem; line-height: 1.6;">{q['question']}</p>
     </div>
     """, unsafe_allow_html=True)
@@ -311,7 +429,6 @@ with tab1:
 
     # Show Results
     if st.session_state.answered:
-        st.session_state.attempted += 1
         
         # Check if answer is correct
         # Improved logic: only treat as multiple choice if answer is explicitly a list
@@ -408,7 +525,7 @@ with tab1:
                     
                     # Format the AI explanation for better readability
                     formatted_explanation = ai_explanation.replace("1. ", "**1.** ").replace("2. ", "**2.** ").replace("3. ", "**3.** ").replace("4. ", "**4.** ").replace("5. ", "**5.** ").replace("6. ", "**6.** ")
-                    formatted_explanation = formatted_explanation.replace("Key ServiceNow concepts involved:", "**🔧 Key ServiceNow Concepts:**")
+                    formatted_explanation = formatted_explanation.replace("Key AWS AI/ML concepts involved:", "**🔧 Key AWS AI/ML Concepts:**")
                     formatted_explanation = formatted_explanation.replace("Real-world application:", "**🌍 Real-World Application:**")
                     
                     st.markdown(f"""
@@ -425,12 +542,57 @@ with tab1:
         # Next Question Button
         col1, col2, col3 = st.columns([1, 2, 1])
         with col2:
-            if st.button("➡️ Next Question", use_container_width=True, type="primary"):
-                st.session_state.current_q = random.choice(questions)
-                st.session_state.answered = False
-                st.session_state.selected_answer = None
-                st.session_state.selected_answers = []
-                st.rerun()
+            if st.session_state.exam_mode:
+                # Exam mode - check if we're at the last question
+                if st.session_state.exam_current_index < st.session_state.exam_total_questions - 1:
+                    if st.button("➡️ Next Question", use_container_width=True, type="primary"):
+                        st.session_state.exam_current_index += 1
+                        st.session_state.answered = False
+                        st.session_state.selected_answer = None
+                        st.session_state.selected_answers = []
+                        st.rerun()
+                else:
+                    if st.button("🏁 Finish Exam", use_container_width=True, type="primary"):
+                        # Calculate final results
+                        final_score = st.session_state.score
+                        total_questions = st.session_state.exam_total_questions
+                        accuracy = (final_score / total_questions) * 100 if total_questions > 0 else 0
+                        
+                        st.success(f"🎉 Exam Complete! Final Score: {final_score}/{total_questions} ({accuracy:.1f}%)")
+                        
+                        # Show exam results
+                        st.subheader("📊 Exam Results")
+                        col1, col2, col3 = st.columns(3)
+                        with col1:
+                            st.metric("Score", f"{final_score}/{total_questions}")
+                        with col2:
+                            st.metric("Accuracy", f"{accuracy:.1f}%")
+                        with col3:
+                            elapsed_time = time.time() - st.session_state.start_time
+                            st.metric("Time Taken", f"{elapsed_time/60:.1f} min")
+                        
+                        # Recommendation based on performance
+                        if accuracy >= 80:
+                            st.success("🌟 Excellent! You're ready for the actual exam!")
+                        elif accuracy >= 70:
+                            st.warning("👍 Good job! A bit more practice would be beneficial.")
+                        else:
+                            st.error("📚 Keep studying! Focus on weak areas.")
+                        
+                        if st.button("🔄 Take Another Exam", use_container_width=True):
+                            exit_exam_mode()
+                            st.rerun()
+            else:
+                # Practice mode
+                if st.button("➡️ Next Question", use_container_width=True, type="primary"):
+                    if not questions:
+                        st.error("⚠️ No questions available. Please check the questions.py file.")
+                        st.stop()
+                    st.session_state.current_q = random.choice(questions)
+                    st.session_state.answered = False
+                    st.session_state.selected_answer = None
+                    st.session_state.selected_answers = []
+                    st.rerun()
 
 with tab2:
     # Study Mode Content
@@ -453,8 +615,9 @@ with tab3:
     # Analytics Content
     st.subheader("📊 Performance Analytics")
     
-    if st.session_state.attempted > 0:
-        show_learning_progress(st.session_state.score, st.session_state.attempted)
+    questions_attempted = len(st.session_state.question_history)
+    if questions_attempted > 0:
+        show_learning_progress(st.session_state.score, questions_attempted)
         
         # Additional analytics
         col1, col2 = st.columns(2)
@@ -469,28 +632,29 @@ with tab3:
         
         with col2:
             st.subheader("⏱️ Time Analysis")
-            if st.session_state.attempted > 0:
-                avg_time = (time.time() - st.session_state.start_time) / st.session_state.attempted
+            if questions_attempted > 0:
+                avg_time = (time.time() - st.session_state.start_time) / questions_attempted
                 st.metric("Average Time per Question", f"{avg_time/60:.1f} minutes")
     else:
         st.info("Start practicing to see your analytics!")
 
 # ---------- Sidebar Stats ----------
 with st.sidebar:
+    questions_attempted = len(st.session_state.question_history)
     st.markdown("""
     <div class="stats-card">
         <h3>📊 Your Progress</h3>
         <h2>{score}/{attempted}</h2>
         <p>Questions Attempted</p>
     </div>
-    """.format(score=st.session_state.score, attempted=st.session_state.attempted), unsafe_allow_html=True)
+    """.format(score=st.session_state.score, attempted=questions_attempted), unsafe_allow_html=True)
     
-    if st.session_state.attempted > 0:
-        accuracy = (st.session_state.score / st.session_state.attempted) * 100
+    if questions_attempted > 0:
+        accuracy = (st.session_state.score / questions_attempted) * 100
         st.metric("Accuracy", f"{accuracy:.1f}%")
     
     # Timer
-    if st.session_state.attempted > 0:
+    if questions_attempted > 0:
         elapsed_time = time.time() - st.session_state.start_time
         st.metric("Time Elapsed", f"{elapsed_time/60:.1f} min")
     
@@ -505,15 +669,83 @@ with st.sidebar:
         st.session_state.start_time = time.time()
         st.session_state.selected_answer = None
         st.session_state.selected_answers = []
+        st.session_state.answered = False
+        # Get a new random question after reset
+        if questions:
+            st.session_state.current_q = random.choice(questions)
         st.rerun()
     
     if st.button("📚 Study Mode", use_container_width=True):
         st.session_state.show_explanation = True
         st.rerun()
     
-    # Question Categories
-    st.subheader("📋 Categories")
-    selected_category = st.selectbox("Filter by category:", list(CATEGORIES.keys()))
+    # Exam Mode Controls
+    st.subheader("🎯 Exam Mode")
+    
+    if not st.session_state.exam_mode:
+        # Exam setup controls
+        exam_category = st.selectbox("Category:", list(CATEGORIES.keys()), key="exam_category")
+        num_questions = st.slider("Number of questions:", 5, min(50, len(questions)), 20, key="exam_num_questions")
+        time_limit = st.checkbox("Set time limit (minutes)", key="exam_time_limit_check")
+        time_limit_minutes = None
+        if time_limit:
+            time_limit_minutes = st.slider("Time limit (minutes):", 10, 180, 60, key="exam_time_limit_minutes")
+        
+        if st.button("🚀 Start Mock Exam", use_container_width=True, type="primary"):
+            success, message = start_exam_mode(questions, num_questions, exam_category, time_limit_minutes)
+            if success:
+                st.success(message)
+                st.rerun()
+            else:
+                st.error(message)
+        
+        # Quick exam presets
+        st.write("**Quick Exam Presets:**")
+        col1, col2 = st.columns(2)
+        with col1:
+            if st.button("📝 20 Questions (All)", use_container_width=True):
+                success, message = start_exam_mode(questions, 20, "All")
+                if success:
+                    st.success(message)
+                    st.rerun()
+                else:
+                    st.error(message)
+        with col2:
+            if st.button("🎯 10 Questions (SageMaker)", use_container_width=True):
+                success, message = start_exam_mode(questions, 10, "SageMaker")
+                if success:
+                    st.success(message)
+                    st.rerun()
+                else:
+                    st.error(message)
+    else:
+        # Exam in progress controls
+        st.info(f"📋 **Exam in Progress**\n\nCategory: {st.session_state.selected_category}\nQuestions: {st.session_state.exam_current_index + 1}/{st.session_state.exam_total_questions}")
+        
+        if st.session_state.exam_time_limit:
+            elapsed = time.time() - st.session_state.start_time
+            remaining = max(0, st.session_state.exam_time_limit - elapsed)
+            minutes, seconds = divmod(int(remaining), 60)
+            st.metric("Time Remaining", f"{minutes:02d}:{seconds:02d}")
+        
+        if st.button("❌ Exit Exam", use_container_width=True):
+            exit_exam_mode()
+            st.rerun()
+    
+    # Question Categories (for practice mode filtering)
+    if not st.session_state.exam_mode:
+        st.subheader("📋 Practice Categories")
+        selected_category = st.selectbox("Filter by category:", list(CATEGORIES.keys()), key="practice_category")
+        
+        # Apply category filter for practice mode
+        if selected_category != "All":
+            filtered_questions = filter_questions_by_category(questions, selected_category)
+            if filtered_questions and st.button("🎯 Practice This Category", use_container_width=True):
+                st.session_state.current_q = random.choice(filtered_questions)
+                st.session_state.answered = False
+                st.session_state.selected_answer = None
+                st.session_state.selected_answers = []
+                st.rerun()
     
     # Recent Questions
     if st.session_state.question_history:
