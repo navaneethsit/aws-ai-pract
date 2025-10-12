@@ -75,8 +75,9 @@ def show_learning_progress(score, attempted):
     
     st.subheader("📈 Learning Progress")
     
-    # Progress bar
-    st.progress(accuracy / 100)
+    # Progress bar (ensure value is between 0.0 and 1.0)
+    progress_value = max(0.0, min(accuracy / 100, 1.0))
+    st.progress(progress_value)
     st.write(f"Current Accuracy: {accuracy:.1f}%")
     
     # Recommendations based on performance
