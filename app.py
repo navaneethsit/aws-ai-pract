@@ -52,15 +52,19 @@ def filter_questions_by_category(questions, category):
     
     return filtered_questions
 
-def start_exam_mode(questions, num_questions, category="All", time_limit_minutes=None):
+def start_exam_mode(questions, num_questions, category="All", time_limit_minutes=None, use_fixed_seed=False):
     """Start exam mode with specified parameters"""
     filtered_questions = filter_questions_by_category(questions, category)
     
     if len(filtered_questions) < num_questions:
         return False, f"Not enough questions in '{category}' category. Available: {len(filtered_questions)}, Requested: {num_questions}"
     
+    # Use dynamic random selection (different questions each time)
     # Randomly select questions for the exam
     exam_questions = random.sample(filtered_questions, num_questions)
+    
+    # Store exam info for restoration (but questions will be different each time)
+    st.session_state.exam_seed = None  # No fixed seed = dynamic
     
     # Reset session state for exam
     st.session_state.exam_mode = True
@@ -71,17 +75,21 @@ def start_exam_mode(questions, num_questions, category="All", time_limit_minutes
     st.session_state.current_q = exam_questions[0]
     st.session_state.exam_time_limit = time_limit_minutes * 60 if time_limit_minutes else None
     
+    # Save exam questions for potential restoration
+    st.session_state.saved_exam_questions = exam_questions.copy()
+    
     # Reset progress for new exam
     st.session_state.score = 0
     st.session_state.question_history = []
     st.session_state.answered = False
     st.session_state.selected_answer = None
     st.session_state.selected_answers = []
+    st.session_state.current_question_number = 1
     st.session_state.start_time = time.time()
     
     return True, f"Exam started with {num_questions} questions from '{category}' category"
 
-def exit_exam_mode():
+def exit_exam_mode(clear_saved=False):
     """Exit exam mode and return to practice mode"""
     st.session_state.exam_mode = False
     st.session_state.exam_questions = []
@@ -89,12 +97,18 @@ def exit_exam_mode():
     st.session_state.exam_total_questions = 0
     st.session_state.exam_time_limit = None
     
+    # Optionally clear saved exam questions
+    if clear_saved:
+        st.session_state.saved_exam_questions = []
+        st.session_state.exam_seed = None
+    
     # Get a new random question for practice mode
     if questions:
         st.session_state.current_q = random.choice(questions)
     st.session_state.answered = False
     st.session_state.selected_answer = None
     st.session_state.selected_answers = []
+    st.session_state.current_question_number = 1
 
 def ask_openrouter(prompt, model=None):
     if model is None:
@@ -321,6 +335,12 @@ if "selected_category" not in st.session_state:
     st.session_state.selected_category = "All"
 if "exam_time_limit" not in st.session_state:
     st.session_state.exam_time_limit = None
+if "current_question_number" not in st.session_state:
+    st.session_state.current_question_number = 1
+if "saved_exam_questions" not in st.session_state:
+    st.session_state.saved_exam_questions = []
+if "exam_seed" not in st.session_state:
+    st.session_state.exam_seed = None
  
 # Current question
 if st.session_state.exam_mode and st.session_state.exam_questions:
@@ -357,7 +377,8 @@ with tab1:
             timer_color = "red" if remaining < 300 else "green"  # Red if less than 5 minutes
             progress_text += f" | ⏱️ Time Remaining: <span style='color: {timer_color}'>{minutes:02d}:{seconds:02d}</span>"
     else:
-        question_number = len(st.session_state.question_history) + 1
+        # Use the separate counter for practice mode
+        question_number = st.session_state.current_question_number
         progress_text = f"Question {question_number} (Practice Mode)"
     
     st.markdown(f"""
@@ -580,7 +601,7 @@ with tab1:
                             st.error("📚 Keep studying! Focus on weak areas.")
                         
                         if st.button("🔄 Take Another Exam", use_container_width=True):
-                            exit_exam_mode()
+                            exit_exam_mode(clear_saved=True)
                             st.rerun()
             else:
                 # Practice mode
@@ -592,6 +613,8 @@ with tab1:
                     st.session_state.answered = False
                     st.session_state.selected_answer = None
                     st.session_state.selected_answers = []
+                    # Increment question counter for practice mode
+                    st.session_state.current_question_number += 1
                     st.rerun()
 
 with tab2:
@@ -640,14 +663,22 @@ with tab3:
 
 # ---------- Sidebar Stats ----------
 with st.sidebar:
-    questions_attempted = len(st.session_state.question_history)
+    # Use the correct counter based on mode
+    if st.session_state.exam_mode:
+        questions_attempted = st.session_state.exam_current_index
+        questions_total = st.session_state.exam_total_questions
+        progress_display = f"{questions_attempted}/{questions_total}"
+    else:
+        questions_attempted = len(st.session_state.question_history)
+        progress_display = f"{st.session_state.score}/{questions_attempted}" if questions_attempted > 0 else "0/0"
+    
     st.markdown("""
     <div class="stats-card">
         <h3>📊 Your Progress</h3>
-        <h2>{score}/{attempted}</h2>
+        <h2>{progress}</h2>
         <p>Questions Attempted</p>
     </div>
-    """.format(score=st.session_state.score, attempted=questions_attempted), unsafe_allow_html=True)
+    """.format(progress=progress_display), unsafe_allow_html=True)
     
     if questions_attempted > 0:
         accuracy = (st.session_state.score / questions_attempted) * 100
@@ -670,6 +701,7 @@ with st.sidebar:
         st.session_state.selected_answer = None
         st.session_state.selected_answers = []
         st.session_state.answered = False
+        st.session_state.current_question_number = 1
         # Get a new random question after reset
         if questions:
             st.session_state.current_q = random.choice(questions)
@@ -683,13 +715,46 @@ with st.sidebar:
     st.subheader("🎯 Exam Mode")
     
     if not st.session_state.exam_mode:
+        # Check if there's a saved exam to restore
+        if st.session_state.saved_exam_questions and len(st.session_state.saved_exam_questions) > 0:
+            st.info("💾 **Saved Exam Available**")
+            st.write(f"Previous exam: {len(st.session_state.saved_exam_questions)} questions from '{st.session_state.selected_category}' category")
+            st.write("⚠️ Note: Questions will be different (dynamic selection)")
+            
+            col1, col2 = st.columns(2)
+            with col1:
+                if st.button("🔄 Restore Previous Exam", use_container_width=True):
+                    # Restore exam with new dynamic questions but same settings
+                    success, message = start_exam_mode(
+                        questions, 
+                        len(st.session_state.saved_exam_questions), 
+                        st.session_state.selected_category,
+                        st.session_state.exam_time_limit / 60 if st.session_state.exam_time_limit else None,
+                        use_fixed_seed=False  # Dynamic questions
+                    )
+                    if success:
+                        st.success("Exam restored with new questions!")
+                        st.rerun()
+                    else:
+                        st.error(message)
+            with col2:
+                if st.button("🗑️ Clear Saved Exam", use_container_width=True):
+                    st.session_state.saved_exam_questions = []
+                    st.session_state.exam_seed = None
+                    st.rerun()
+            
+            st.markdown("---")
+        
         # Exam setup controls
+        st.write("**📝 Exam Settings:**")
         exam_category = st.selectbox("Category:", list(CATEGORIES.keys()), key="exam_category")
-        num_questions = st.slider("Number of questions:", 5, min(50, len(questions)), 20, key="exam_num_questions")
+        num_questions = st.slider("Number of questions:", 5, len(questions), 20, key="exam_num_questions")
         time_limit = st.checkbox("Set time limit (minutes)", key="exam_time_limit_check")
         time_limit_minutes = None
         if time_limit:
             time_limit_minutes = st.slider("Time limit (minutes):", 10, 180, 60, key="exam_time_limit_minutes")
+        
+        st.info("🔄 **Dynamic Questions**: Each exam will have different questions randomly selected from the chosen category.")
         
         if st.button("🚀 Start Mock Exam", use_container_width=True, type="primary"):
             success, message = start_exam_mode(questions, num_questions, exam_category, time_limit_minutes)
@@ -703,15 +768,33 @@ with st.sidebar:
         st.write("**Quick Exam Presets:**")
         col1, col2 = st.columns(2)
         with col1:
-            if st.button("📝 20 Questions (All)", use_container_width=True):
-                success, message = start_exam_mode(questions, 20, "All")
+            if st.button("📚 All Questions", use_container_width=True):
+                success, message = start_exam_mode(questions, len(questions), "All")
                 if success:
                     st.success(message)
                     st.rerun()
                 else:
                     st.error(message)
         with col2:
-            if st.button("🎯 10 Questions (SageMaker)", use_container_width=True):
+            if st.button("📝 50 Questions", use_container_width=True):
+                success, message = start_exam_mode(questions, 50, "All")
+                if success:
+                    st.success(message)
+                    st.rerun()
+                else:
+                    st.error(message)
+        
+        col3, col4 = st.columns(2)
+        with col3:
+            if st.button("🎯 20 Questions (All)", use_container_width=True):
+                success, message = start_exam_mode(questions, 20, "All")
+                if success:
+                    st.success(message)
+                    st.rerun()
+                else:
+                    st.error(message)
+        with col4:
+            if st.button("🔧 10 Questions (SageMaker)", use_container_width=True):
                 success, message = start_exam_mode(questions, 10, "SageMaker")
                 if success:
                     st.success(message)
@@ -728,9 +811,15 @@ with st.sidebar:
             minutes, seconds = divmod(int(remaining), 60)
             st.metric("Time Remaining", f"{minutes:02d}:{seconds:02d}")
         
-        if st.button("❌ Exit Exam", use_container_width=True):
-            exit_exam_mode()
-            st.rerun()
+        col1, col2 = st.columns(2)
+        with col1:
+            if st.button("⏸️ Pause Exam", use_container_width=True):
+                exit_exam_mode(clear_saved=False)  # Don't clear saved questions
+                st.rerun()
+        with col2:
+            if st.button("❌ Exit & Clear", use_container_width=True):
+                exit_exam_mode(clear_saved=True)  # Clear saved questions
+                st.rerun()
     
     # Question Categories (for practice mode filtering)
     if not st.session_state.exam_mode:
@@ -745,6 +834,7 @@ with st.sidebar:
                 st.session_state.answered = False
                 st.session_state.selected_answer = None
                 st.session_state.selected_answers = []
+                st.session_state.current_question_number = 1
                 st.rerun()
     
     # Recent Questions
