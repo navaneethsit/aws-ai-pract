@@ -86,6 +86,7 @@ def start_exam_mode(questions, num_questions, category="All", time_limit_minutes
     st.session_state.selected_answers = []
     st.session_state.current_question_number = 1
     st.session_state.question_added_to_history = False
+    st.session_state.score_added_for_current_question = False
     st.session_state.start_time = time.time()
     
     return True, f"Exam started with {num_questions} questions from '{category}' category"
@@ -111,6 +112,7 @@ def exit_exam_mode(clear_saved=False):
     st.session_state.selected_answers = []
     st.session_state.current_question_number = 1
     st.session_state.question_added_to_history = False
+    st.session_state.score_added_for_current_question = False
 
 def ask_openrouter(prompt, model=None):
     if model is None:
@@ -345,6 +347,8 @@ if "exam_seed" not in st.session_state:
     st.session_state.exam_seed = None
 if "question_added_to_history" not in st.session_state:
     st.session_state.question_added_to_history = False
+if "score_added_for_current_question" not in st.session_state:
+    st.session_state.score_added_for_current_question = False
  
 # Current question
 if st.session_state.exam_mode and st.session_state.exam_questions:
@@ -478,7 +482,9 @@ with tab1:
             is_correct = set(user_answers) == set(correct_answers)
             
             if is_correct:
-                st.session_state.score += 1
+                if not st.session_state.score_added_for_current_question:
+                    st.session_state.score += 1
+                    st.session_state.score_added_for_current_question = True
                 st.success("🎉 **Correct!** Well done!")
             else:
                 st.error(f"❌ **Incorrect!** The correct answers are: **{', '.join(correct_answers)}**")
@@ -487,7 +493,9 @@ with tab1:
             # Handle single choice questions
             is_correct = st.session_state.selected_answer == q['answer']
             if is_correct:
-                st.session_state.score += 1
+                if not st.session_state.score_added_for_current_question:
+                    st.session_state.score += 1
+                    st.session_state.score_added_for_current_question = True
                 st.success("🎉 **Correct!** Well done!")
             else:
                 st.error(f"❌ **Incorrect!** The correct answer is: **{q['answer']}**")
@@ -578,6 +586,7 @@ with tab1:
                         st.session_state.selected_answer = None
                         st.session_state.selected_answers = []
                         st.session_state.question_added_to_history = False
+                        st.session_state.score_added_for_current_question = False
                         st.rerun()
                 else:
                     if st.button("🏁 Finish Exam", use_container_width=True, type="primary"):
@@ -621,6 +630,7 @@ with tab1:
                     st.session_state.selected_answer = None
                     st.session_state.selected_answers = []
                     st.session_state.question_added_to_history = False
+                    st.session_state.score_added_for_current_question = False
                     # Increment question counter for practice mode
                     st.session_state.current_question_number += 1
                     st.rerun()
@@ -711,6 +721,7 @@ with st.sidebar:
         st.session_state.answered = False
         st.session_state.current_question_number = 1
         st.session_state.question_added_to_history = False
+        st.session_state.score_added_for_current_question = False
         # Get a new random question after reset
         if questions:
             st.session_state.current_q = random.choice(questions)
@@ -845,6 +856,7 @@ with st.sidebar:
                 st.session_state.selected_answers = []
                 st.session_state.current_question_number = 1
                 st.session_state.question_added_to_history = False
+                st.session_state.score_added_for_current_question = False
                 st.rerun()
     
     # Recent Questions
