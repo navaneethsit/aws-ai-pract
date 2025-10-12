@@ -694,7 +694,7 @@ with st.sidebar:
     <div class="stats-card">
         <h3>📊 Your Progress</h3>
         <h2>{progress}</h2>
-        <p>Questions Attempted</p>
+        <p>Correct / Total Attempted</p>
     </div>
     """.format(progress=progress_display), unsafe_allow_html=True)
     
