@@ -85,6 +85,7 @@ def start_exam_mode(questions, num_questions, category="All", time_limit_minutes
     st.session_state.selected_answer = None
     st.session_state.selected_answers = []
     st.session_state.current_question_number = 1
+    st.session_state.question_added_to_history = False
     st.session_state.start_time = time.time()
     
     return True, f"Exam started with {num_questions} questions from '{category}' category"
@@ -109,6 +110,7 @@ def exit_exam_mode(clear_saved=False):
     st.session_state.selected_answer = None
     st.session_state.selected_answers = []
     st.session_state.current_question_number = 1
+    st.session_state.question_added_to_history = False
 
 def ask_openrouter(prompt, model=None):
     if model is None:
@@ -341,6 +343,8 @@ if "saved_exam_questions" not in st.session_state:
     st.session_state.saved_exam_questions = []
 if "exam_seed" not in st.session_state:
     st.session_state.exam_seed = None
+if "question_added_to_history" not in st.session_state:
+    st.session_state.question_added_to_history = False
  
 # Current question
 if st.session_state.exam_mode and st.session_state.exam_questions:
@@ -489,14 +493,16 @@ with tab1:
                 st.error(f"❌ **Incorrect!** The correct answer is: **{q['answer']}**")
                 st.info(f"Your answer: **{st.session_state.selected_answer}**")
         
-        # Add to history
-        user_answer = st.session_state.selected_answers if is_multiple_choice else st.session_state.selected_answer
-        st.session_state.question_history.append({
-            'question': q['question'],
-            'user_answer': user_answer,
-            'correct_answer': q['answer'],
-            'is_correct': is_correct
-        })
+        # Add to history only once per question
+        if not st.session_state.question_added_to_history:
+            user_answer = st.session_state.selected_answers if is_multiple_choice else st.session_state.selected_answer
+            st.session_state.question_history.append({
+                'question': q['question'],
+                'user_answer': user_answer,
+                'correct_answer': q['answer'],
+                'is_correct': is_correct
+            })
+            st.session_state.question_added_to_history = True
         
         # Show explanations
         st.markdown("---")
@@ -571,6 +577,7 @@ with tab1:
                         st.session_state.answered = False
                         st.session_state.selected_answer = None
                         st.session_state.selected_answers = []
+                        st.session_state.question_added_to_history = False
                         st.rerun()
                 else:
                     if st.button("🏁 Finish Exam", use_container_width=True, type="primary"):
@@ -613,6 +620,7 @@ with tab1:
                     st.session_state.answered = False
                     st.session_state.selected_answer = None
                     st.session_state.selected_answers = []
+                    st.session_state.question_added_to_history = False
                     # Increment question counter for practice mode
                     st.session_state.current_question_number += 1
                     st.rerun()
@@ -702,6 +710,7 @@ with st.sidebar:
         st.session_state.selected_answers = []
         st.session_state.answered = False
         st.session_state.current_question_number = 1
+        st.session_state.question_added_to_history = False
         # Get a new random question after reset
         if questions:
             st.session_state.current_q = random.choice(questions)
@@ -835,6 +844,7 @@ with st.sidebar:
                 st.session_state.selected_answer = None
                 st.session_state.selected_answers = []
                 st.session_state.current_question_number = 1
+                st.session_state.question_added_to_history = False
                 st.rerun()
     
     # Recent Questions
