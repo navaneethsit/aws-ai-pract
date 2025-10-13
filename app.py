@@ -114,6 +114,12 @@ def exit_exam_mode(clear_saved=False):
     st.session_state.question_added_to_history = False
     st.session_state.score_added_for_current_question = False
 
+def normalize_answer(answer):
+    """Normalize answer by removing trailing periods and extra whitespace"""
+    if isinstance(answer, list):
+        return [normalize_answer(a) for a in answer]
+    return str(answer).rstrip('.').strip()
+
 def ask_openrouter(prompt, model=None):
     if model is None:
         model = AI_CONFIG["default_model"]
@@ -478,8 +484,12 @@ with tab1:
                 # Split by comma and clean up, but only if it contains option letters
                 correct_answers = [ans.strip() for ans in answer_text.split(',')]
             
+            # Normalize answers for comparison
+            normalized_user_answers = set(normalize_answer(user_answers))
+            normalized_correct_answers = set(normalize_answer(correct_answers))
+            
             # Check if all selected answers are correct and all correct answers are selected
-            is_correct = set(user_answers) == set(correct_answers)
+            is_correct = normalized_user_answers == normalized_correct_answers
             
             if is_correct:
                 if not st.session_state.score_added_for_current_question:
@@ -491,7 +501,10 @@ with tab1:
                 st.info(f"Your answers: {', '.join(user_answers)}")
         else:
             # Handle single choice questions
-            is_correct = st.session_state.selected_answer == q['answer']
+            # Normalize answers for comparison
+            normalized_user_answer = normalize_answer(st.session_state.selected_answer)
+            normalized_correct_answer = normalize_answer(q['answer'])
+            is_correct = normalized_user_answer == normalized_correct_answer
             if is_correct:
                 if not st.session_state.score_added_for_current_question:
                     st.session_state.score += 1
